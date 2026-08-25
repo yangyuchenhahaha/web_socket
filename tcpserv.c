@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <netinet/in.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <strings.h>
@@ -8,7 +9,9 @@
 #include <sys/_types/_socklen_t.h>
 #include <sys/_types/_ssize_t.h>
 #include <sys/errno.h>
+#include <sys/signal.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define SERV_PORT 9877
@@ -27,8 +30,18 @@ again:
   if (n < 0 && errno == EINTR) {
     goto again;
   } else if (n < 0) {
-    printf("str_echo:read erro");
+    perror("str_echo:read erro");
   }
+}
+
+void sig_chld(int signo) {
+  pid_t pid;
+  int stat;
+
+  while ((pid = waitpid(-1, &stat, WNOHANG)) > 0) {
+    printf("child %d terminated\n", pid);
+  }
+  return;
 }
 
 int main(int argc, char *argv[]) {
@@ -43,9 +56,18 @@ int main(int argc, char *argv[]) {
   servaddr.sin_port = htons(SERV_PORT);
   bind(listenfd, (const struct sockaddr *)&servaddr, sizeof(servaddr));
   listen(listenfd, LISTENQ);
+  signal(SIGCHLD, sig_chld);
   for (;;) {
     chilen = sizeof(cliaddr);
     connfd = accept(listenfd, (struct sockaddr *)&cliaddr, &chilen);
+    if (connfd < 0) {
+      if (errno == EINTR) {
+        continue;
+      } else {
+        perror("accept error");
+        continue;
+      }
+    }
     if ((childpid = fork()) == 0) {
       close(listenfd);
       str_echo(connfd);
