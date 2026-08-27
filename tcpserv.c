@@ -3,6 +3,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <strings.h>
 #include <sys/_endian.h>
 #include <sys/_types/_pid_t.h>
@@ -18,19 +19,26 @@
 #define LISTENQ 1024
 #define MAXLINE 4096
 
+struct args {
+  long arg1;
+  long arg2;
+};
+
+struct result {
+  long sum;
+};
+
 void str_echo(int sockfd) {
+  struct args args;
+  struct result result;
   ssize_t n;
-  char buf[MAXLINE];
-
-again:
-  while ((n = read(sockfd, buf, MAXLINE)) > 0) {
-    write(sockfd, buf, n);
-  }
-
-  if (n < 0 && errno == EINTR) {
-    goto again;
-  } else if (n < 0) {
-    perror("str_echo:read erro");
+  // char line[MAXLINE];
+  for (;;) {
+    if ((n = read(sockfd, &args, sizeof(args))) == 0) {
+      return;
+    }
+    result.sum = args.arg1 + args.arg2;
+    write(sockfd, &result, sizeof(result));
   }
 }
 
@@ -50,7 +58,8 @@ int main(int argc, char *argv[]) {
   socklen_t chilen;
   struct sockaddr_in cliaddr, servaddr;
   listenfd = socket(AF_INET, SOCK_STREAM, 0);
-  bzero(&servaddr, sizeof(servaddr));
+  // bzero(&servaddr, sizeof(servaddr));
+  memset(&servaddr, 0, sizeof(servaddr));
   servaddr.sin_family = AF_INET;
   servaddr.sin_addr.s_addr = htonl(INADDR_ANY);
   servaddr.sin_port = htons(SERV_PORT);
