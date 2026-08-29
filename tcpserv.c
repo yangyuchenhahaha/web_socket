@@ -1,11 +1,11 @@
 #include <errno.h>
 #include <netinet/in.h>
-#include <signal.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/_endian.h>
+#include <sys/_select.h>
+#include <sys/_types/_fd_def.h>
 #include <sys/_types/_pid_t.h>
 #include <sys/_types/_socklen_t.h>
 #include <sys/_types/_ssize_t.h>
@@ -53,10 +53,14 @@ void sig_chld(int signo) {
 }
 
 int main(int argc, char *argv[]) {
-  int listenfd, connfd;
-  pid_t childpid;
-  socklen_t chilen;
+  int i, maxi, maxfd, listenfd, connfd, sockfd;
+  int nready, client[FD_SETSIZE];
+  ssize_t n;
+  fd_set rset, allset;
+  char buf[MAXLINE];
+  socklen_t clilen;
   struct sockaddr_in cliaddr, servaddr;
+
   listenfd = socket(AF_INET, SOCK_STREAM, 0);
   // bzero(&servaddr, sizeof(servaddr));
   memset(&servaddr, 0, sizeof(servaddr));
@@ -65,23 +69,59 @@ int main(int argc, char *argv[]) {
   servaddr.sin_port = htons(SERV_PORT);
   bind(listenfd, (const struct sockaddr *)&servaddr, sizeof(servaddr));
   listen(listenfd, LISTENQ);
-  signal(SIGCHLD, sig_chld);
+
+  maxfd = listenfd;
+  maxi = -1;
+  for (i = 0; i < FD_SETSIZE; i++) {
+    client[i] = -1;
+  }
+  FD_ZERO(&allset);
+  FD_SET(listenfd, &allset);
   for (;;) {
-    chilen = sizeof(cliaddr);
-    connfd = accept(listenfd, (struct sockaddr *)&cliaddr, &chilen);
-    if (connfd < 0) {
-      if (errno == EINTR) {
-        continue;
-      } else {
-        perror("accept error");
+    rset = allset;
+    nready = select(maxfd + 1, &rset, NULL, NULL, NULL);
+
+    if (FD_ISSET(listenfd, &rset)) {
+      clilen = sizeof(cliaddr);
+      connfd = accept(listenfd, (struct sockaddr *)&cliaddr, &clilen);
+
+      for (i = 0; i < FD_SETSIZE; i++) {
+        if (client[i] < 0) {
+          client[i] = connfd;
+          break;
+        }
+      }
+      if (i == FD_SETSIZE) {
+        perror("too many clients");
+      }
+      FD_SET(connfd, &allset);
+      if (connfd > maxfd) {
+        maxfd = connfd;
+      }
+      if (i > maxi) {
+        maxi = i;
+      }
+      if (--nready <= 0) {
         continue;
       }
     }
-    if ((childpid = fork()) == 0) {
-      close(listenfd);
-      str_echo(connfd);
-      exit(0);
+
+    for (i = 0; i <= maxi; i++) {
+      if ((sockfd = client[i]) < 0) {
+        continue;
+      }
+      if (FD_ISSET(sockfd, &rset)) {
+        if ((n = read(sockfd, buf, MAXLINE)) == 0) {
+          close(sockfd);
+          FD_CLR(sockfd, &allset);
+          client[i] = -1;
+        } else {
+          write(sockfd, buf, n);
+        }
+        if (--nready <= 0) {
+          break;
+        }
+      }
     }
-    close(connfd);
   }
 }

@@ -4,50 +4,66 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/_select.h>
+#include <sys/_types/_fd_def.h>
 #include <sys/_types/_ssize_t.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #define SERV_PORT 9877
 #define MAXLINE 4096
 
-struct args {
-  long arg1;
-  long arg2;
-};
-
-struct result {
-  long sum;
-};
+int max(int left, int right) {
+  if (left > right) {
+    return left;
+  }
+  return right;
+}
 
 void str_cli(FILE *fp, int sockfd) {
-  char sendline[MAXLINE], recvline[MAXLINE];
-  struct args args;
-  struct result result;
-  ssize_t n;
+  int maxfdp1, stdineof;
+  fd_set rset;
+  char buf[MAXLINE];
+  int n;
 
-  while (fgets(sendline, MAXLINE, fp) != NULL) {
-    if (sscanf(sendline, "%ld%ld", &args.arg1, &args.arg2) != 2) {
-      printf("invallid input:%s", sendline);
-      continue;
+  stdineof = 0;
+  FD_ZERO(&rset);
+  for (;;) {
+    if (stdineof == 0) {
+      FD_SET(fileno(fp), &rset);
     }
-    write(sockfd, &args, sizeof(args));
+    FD_SET(sockfd, &rset);
+    maxfdp1 = max(fileno(fp), sockfd) + 1;
+    select(maxfdp1, &rset, NULL, NULL, NULL);
 
-    // sleep(1);
-    // write(sockfd, sendline + 1, strlen(sendline) - 1);
-
-    n = read(sockfd, &result, sizeof(result));
-    if (n == 0) {
-      perror("str_cli: server terminated prematurely");
+    // socket is readable
+    if (FD_ISSET(sockfd, &rset)) {
+      if ((n = read(sockfd, buf, MAXLINE)) == 0) {
+        if (stdineof == 1) {
+          return;
+        } else {
+          perror("str_cli:server terminated prematurely");
+        }
+      }
+      write(fileno(stdout), buf, n);
     }
 
-    // fwrite(recvline, 1, (size_t)n, stdout);
-    printf("%ld\n", result.sum);
+    // input is readable
+    if (FD_ISSET(fileno(fp), &rset)) {
+      if ((n = read(fileno(fp), buf, MAXLINE)) == 0) {
+        stdineof = 1;
+        shutdown(sockfd, SHUT_WR);
+        FD_CLR(fileno(fp), &rset);
+        continue;
+      }
+      write(sockfd, buf, n);
+    }
   }
 }
 
 int main(int argc, char *argv[]) {
-  int i, sockfd;
+  int sockfd;
   struct sockaddr_in servaddr;
 
   if (argc != 2) {
